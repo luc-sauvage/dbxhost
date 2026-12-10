@@ -103,12 +103,13 @@ int getGlobalFunction(JSContext *ctx, const char *func_name, JSValue *retFunc) {
     return 1;
 }
 
-int callGlobalFunction(JSContext *ctx, JSValue *pfunc, unsigned char *data) {
+int callGlobalFunctionWithDataLength(JSContext *ctx, JSValue *pfunc,
+                                     unsigned char *data, size_t data_len) {
     JSValue ret;
     int is_exception;
     if (data) {
         JSValue arr = JS_NewArray(ctx);
-        for (int i = 0; i < 3; i++) {
+        for (size_t i = 0; i < data_len; i++) {
             JS_SetPropertyUint32(ctx, arr, i, JS_NewInt32(ctx, data[i]));
         }
         JSValue args[1] = { arr };
@@ -123,6 +124,10 @@ int callGlobalFunction(JSContext *ctx, JSValue *pfunc, unsigned char *data) {
     }
     JS_FreeValue(ctx, ret);
     return is_exception;
+}
+
+int callGlobalFunction(JSContext *ctx, JSValue *pfunc, unsigned char *data) {
+    return callGlobalFunctionWithDataLength(ctx, pfunc, data, 3);
 }
 
 /* ============================================================================

@@ -755,6 +755,7 @@ export function doClearSession() {
     S.grooveTiming = 100; S.grooveVelocity = 0; S.grooveRandom = 0;
     S.launchQuant          = 0;
     S.midiInChannel        = 0;
+    S.midiInputMode        = 0;
     S.metronomeOn          = 1;
     S.inpQuant             = false;
     S.pendingSetLoad  = true;

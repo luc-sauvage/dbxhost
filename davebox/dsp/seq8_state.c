@@ -912,6 +912,7 @@ static void seq8_do_serialize(seq8_instance_t *inst, FILE *fp) {
     fprintf(fp, ",\"saw\":%d", (int)inst->scale_aware);
     fprintf(fp, ",\"iq\":%d",  (int)inst->inp_quant);
     fprintf(fp, ",\"mic\":%d", (int)inst->midi_in_channel);
+    fprintf(fp, ",\"mim\":%d", (int)inst->midi_in_mode);
     if (inst->metro_on != 1)   fprintf(fp, ",\"metro_on\":%d", (int)inst->metro_on);
     if (inst->metro_vol != 80) fprintf(fp, ",\"metro_vol\":%d", (int)inst->metro_vol);
     /* Groove. _swa/_swr are the two swings under their old keys, still written
@@ -1859,6 +1860,7 @@ static void seq8_load_state(seq8_instance_t *inst) {
     inst->scale_aware = (uint8_t)(json_get_int(buf, "saw", 0) != 0);
     inst->inp_quant      = (uint8_t)(json_get_int(buf, "iq", 0) != 0);
     inst->midi_in_channel = (uint8_t)clamp_i(json_get_int(buf, "mic", 0), 0, 16);
+    inst->midi_in_mode = (uint8_t)(json_get_int(buf, "mim", 0) != 0);
     inst->metro_on  = (uint8_t)clamp_i(json_get_int(buf, "metro_on", 1), 0, 3);
     inst->metro_vol = (uint8_t)clamp_i(json_get_int(buf, "metro_vol", 80), 0, 150);
     /* Groove. A project saved before the groove has only _swa/_swr; reading

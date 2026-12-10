@@ -107,7 +107,8 @@ Type codes for internal send:
 ```javascript
 // Called when MIDI arrives from external USB-A devices
 globalThis.onMidiMessageExternal = function(data) {
-    // data = [status, data1, data2] or [status, data1, data2, data3...]
+    // data = [status, data1, data2]; channel-voice cable-2 messages also
+    // include data[3] = original input channel (0-15), before host remapping.
 }
 
 // Called when MIDI arrives from Move hardware (pads, knobs, buttons)

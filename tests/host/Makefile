@@ -71,6 +71,7 @@ TARGETS = $(BUILD_DIR)/test_project_path \
           $(BUILD_DIR)/test_midi_inject_writer \
           $(BUILD_DIR)/test_seq_midi_bridge \
           $(BUILD_DIR)/test_ext_midi_in \
+          $(BUILD_DIR)/test_ext_midi_input_queue \
           $(BUILD_DIR)/test_remote_surface \
           $(BUILD_DIR)/test_sa_master_volume \
           $(BUILD_DIR)/test_spawn_command \
@@ -238,8 +239,11 @@ $(BUILD_DIR)/test_move_clock_setting: test_move_clock_setting.c ../../src/host/m
 $(BUILD_DIR)/test_move_settings_text: test_move_settings_text.c ../../src/host/move_settings_text.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS)
 
-$(BUILD_DIR)/test_ext_midi_in: test_ext_midi_in.c ../../src/host/ext_midi_in.h ../../src/host/shadow_constants.h | $(BUILD_DIR)
+$(BUILD_DIR)/test_ext_midi_in: test_ext_midi_in.c ../../src/host/ext_midi_in.h ../../src/host/shadow_constants.h ../../src/host/ui_midi_ring.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS)
+
+$(BUILD_DIR)/test_ext_midi_input_queue: test_ext_midi_input_queue.c ../../src/host/shadow_led_queue.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -D_POSIX_C_SOURCE=200809L $(INCLUDES) -I../../src $(filter %.c,$^) -o $@ $(LDFLAGS)
 
 $(BUILD_DIR)/test_remote_surface: test_remote_surface.c ../../src/host/remote_surface.h ../../src/host/shadow_midi_inject_writer.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) $(INCLUDES) $< -o $@ $(LDFLAGS)

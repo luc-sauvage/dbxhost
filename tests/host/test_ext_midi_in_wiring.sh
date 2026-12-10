@@ -23,10 +23,18 @@ check "the drain was found" test -n "$BLOCK"
 has() { printf '%s\n' "$BLOCK" | grep -qF "$1"; }
 hasnt() { ! has "$1"; }
 check "it asks ext_midi_in_for_module for the module's packet" has 'ext_midi_in_for_module(pkt, remap, thru, ui);'
-check "a note-on is queued from that packet" has 'shadow_queue_input_led(ui[0], ui[1], ui[2], ui[3]);'
-check "everything else is published from that packet" has 'shadow_ui_midi_publish(ui[0], ui[1], ui[2], ui[3]);'
+check "a note-on is queued with its original channel" has 'shadow_queue_input_led(ui[0], ui[1], ui[2], ui[3],'
+check "everything else is published with its original channel" has 'shadow_ui_midi_publish(ui[0], ui[1], ui[2], ui[3],'
 check "nothing is handed to the module as it arrived (queue)" hasnt 'shadow_queue_input_led(pkt['
 check "nothing is handed to the module as it arrived (publish)" hasnt 'shadow_ui_midi_publish(pkt['
 check "Move's leg still goes through ext_midi_in_for_move" has 'ext_midi_in_for_move(pkt, remap, thru, to_move)'
+check "source channel is retained before hardware remapping" grep -qF \
+    'ext_midi_source_channel[j / SHADOW_MIDI_IN_STRIDE] = in_ch;' "$SHIM"
+check "queued note-ons are keyed by source channel and pitch" grep -qF \
+    'const int key = (int)source_channel * 128 + note;' src/host/shadow_led_queue.c
+check "a release cancels a not-yet-forwarded queued press" grep -qF \
+    'shadow_cancel_pending_input_led(source_channel, d1);' "$SHIM"
+check "the callback receives source channel metadata" grep -qF \
+    'callGlobalFunctionWithDataLength(ctx, &freshExternal, external_msg, 4);' src/shadow/shadow_ui.c
 
 [ "$fails" -eq 0 ] && echo "PASSED" || { echo "FAILED" >&2; exit 1; }

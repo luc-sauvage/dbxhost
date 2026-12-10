@@ -3421,21 +3421,29 @@ static int process_shadow_midi(JSContext *ctx, JSValue *onInternal, JSValue *onE
         uint8_t head = __atomic_load_n(&shadow_ui_midi_shm[i], __ATOMIC_ACQUIRE);
         uint8_t cin = head & 0x0F;
         uint8_t cable = (head >> 4) & 0x0F;
+        uint8_t msg[3] = { shadow_ui_midi_shm[i + 1], shadow_ui_midi_shm[i + 2], shadow_ui_midi_shm[i + 3] };
+        const int source_channel = ui_midi_ring_source_channel(head, msg[0]);
 
         /* CIN 0x04-0x07: SysEx, CIN 0x08-0x0E: Note/CC/etc. A slot we skip is
          * still CLEARED: with a ring cursor the producer comes back to it, and a
          * slot left full would read as "ring full" to it forever. */
-        if (cin < 0x04 || cin > 0x0E) {
+        if (source_channel < 0 && (cin < 0x04 || cin > 0x0E)) {
             __atomic_store_n(&shadow_ui_midi_shm[i], 0, __ATOMIC_RELEASE);
             continue;
         }
-        uint8_t msg[3] = { shadow_ui_midi_shm[i + 1], shadow_ui_midi_shm[i + 2], shadow_ui_midi_shm[i + 3] };
         handled = 1;
         if (cable == 2) {
             /* Re-lookup onMidiMessageExternal each time in case overtake module replaced it */
             JSValue freshExternal;
             if (getGlobalFunction(ctx, "onMidiMessageExternal", &freshExternal)) {
-                callGlobalFunction(ctx, &freshExternal, msg);
+                if (source_channel >= 0) {
+                    unsigned char external_msg[4] = {
+                        msg[0], msg[1], msg[2], (unsigned char)source_channel
+                    };
+                    callGlobalFunctionWithDataLength(ctx, &freshExternal, external_msg, 4);
+                } else {
+                    callGlobalFunction(ctx, &freshExternal, msg);
+                }
                 JS_FreeValue(ctx, freshExternal);
             }
         } else {

@@ -271,6 +271,7 @@ export const S = {
     pendingGrooveMakeOpen: false, /* Groove > Browse... picked in the menu; the tick opens the list (a folder listing) */
     inpQuant: false,
     midiInChannel: 0,
+    midiInputMode: 0,
     beatMarkersEnabled: true,
     /* Schwung->Link (Project Settings): publish this project's audio to Live
      * as Schwung-N / Schwung-Master Link Audio channels. Per project, Off by
@@ -1284,15 +1285,6 @@ export const S = {
     pendingDrumLaneResyncTrack: 0,
     pendingDrumLaneResyncLane: 0,
     extMidiRemapActive: false,
-    /* Cable-2 remap change-detect edge (was module-scope `var _lastRemap*` in
-     * ui.js; hoisted onto S in phase 6b so both init() and the tick-moved
-     * applyExtMidiRemap edge-check can reach it). NOT serialized — absent
-     * from writeSidecar's whitelist by design, recomputed fresh every init. */
-    lastRemapTrack: -1,
-    lastRemapRoute: -1,
-    lastRemapChannel: -1,
-    lastRemapMidiIn: -2,
-    lastRemapFxSlot: -1,
     lastTarpStyle: new Array(8).fill(1),
     padLayoutChromatic: new Array(8).fill(false),
     /* The Piano layout (per track; Josh, 2026-09-26): two piano octaves, the

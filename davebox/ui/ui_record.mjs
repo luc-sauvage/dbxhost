@@ -25,8 +25,8 @@ import { liveSendNote, _drumRecNoteOns, _drumRecNoteOffs } from './ui_dsp_bridge
 
 /* DSP-side recording: buffer note events; tick() flushes as a single batched set_param so
  * chords (multiple pads hit in the same ~5ms JS tick) are not lost to coalescing. */
-export const _recordingNoteTrack = new Map(); /* pitch → track index, for matching note-offs */
-export const extHeldNotes = new Map(); /* pitch → {track, recording} — external MIDI held notes */
+export const _recordingNoteTrack = new Map(); /* note identity → track index, for matching note-offs */
+export const extHeldNotes = new Map(); /* channel+pitch → external MIDI held-note state */
 
 /* Disarm real-time recording: clear DSP flag (triggers deferred save), update LED. */
 export function disarmRecord() {
@@ -93,15 +93,17 @@ export function handoffRecordingToTrack(newTrack) {
  * then applies slot-if-active-else-fallback for ext notes (non-Move ext never
  * reaches on_midi, so it has no press slot to require — Path B), while plain
  * pad notes keep the slot requirement. Batches can mix pad + ext entries. */
-export function recordNoteOn(pitch, velocity, rt, ext) {
-    _recordingNoteTrack.set(pitch, rt);
-    S._recNoteOns.push({pitch, vel: velocity, rt, ext: !!ext});
+export function recordNoteOn(pitch, velocity, rt, ext, identity) {
+    const key = identity === undefined ? pitch : identity;
+    _recordingNoteTrack.set(key, rt);
+    S._recNoteOns.push({pitch, vel: velocity, rt, ext: !!ext, identity: key});
 }
 
-export function recordNoteOff(pitch, ext) {
-    const rt = _recordingNoteTrack.get(pitch);
+export function recordNoteOff(pitch, ext, identity) {
+    const key = identity === undefined ? pitch : identity;
+    const rt = _recordingNoteTrack.get(key);
     if (rt === undefined) return;
-    _recordingNoteTrack.delete(pitch);
+    _recordingNoteTrack.delete(key);
     S._recNoteOffs.push({pitch, rt, ext: !!ext});
 }
 
@@ -212,34 +214,36 @@ export function registerTapTempo(padNote) {
  * pad block, not a remapped channel voice. */
 export function flushHeldMoveExtNotes() {
     if (extHeldNotes.size === 0) return;
-    for (const [pitch, info] of extHeldNotes) {
+    for (const [key, info] of extHeldNotes) {
+        const pitch = info.pitch;
         if (S.trackRoute[info.track] !== 1) continue;   /* Move tracks only */
         if (info.live) {
             /* Played through the engine (a Move track with MIDI FX): its
              * physical off will arrive remapped for the NEW track and be
              * filtered out, so close it in the engine now. */
             liveSendNote(info.track, 0x80, pitch, 0, false, true);
-            if (info.recording) recordNoteOff(pitch, true);
-            extHeldNotes.delete(pitch);
+            if (info.recording) recordNoteOff(pitch, true, info.recordKey);
+            extHeldNotes.delete(key);
             continue;
         }
         const ch = (S.trackChannel[info.track] - 1) & 0x0F;
         move_midi_inject_to_move([0x28, 0x80 | ch, pitch, 0]);
         /* Close an open recording gate at the cut point (fallback tick --
          * the release slot won't exist; matches the audible cut). */
-        if (info.recording) recordNoteOff(pitch, true);
-        extHeldNotes.delete(pitch);
+        if (info.recording) recordNoteOff(pitch, true, info.recordKey);
+        extHeldNotes.delete(key);
     }
 }
 
 export function extNoteOffAll() {
     if (extHeldNotes.size === 0) return;
-    for (const [pitch, info] of extHeldNotes) {
+    for (const info of extHeldNotes.values()) {
+        const pitch = info.pitch;
         /* Ext-origin tag for non-Move routes only (mirrors the
          * _onMidiExternalImpl guards): ROUTE_MOVE ext is played natively by
          * Move and must not generate ext live tokens. */
         liveSendNote(info.track, 0x80, pitch, 0, false, info.live !== undefined ? info.live : S.trackRoute[info.track] !== 1);
-        if (info.recording) recordNoteOff(pitch, true);
+        if (info.recording) recordNoteOff(pitch, true, info.recordKey);
     }
     extHeldNotes.clear();
 }

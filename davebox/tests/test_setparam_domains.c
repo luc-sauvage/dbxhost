@@ -186,13 +186,14 @@ int main(void) {
          * magic numbers. scale parallels the existing "key" row; the rest are
          * clean scalar->token maps. metro_on serializes only when != default 1
          * (=>2); swing_res only when != 0 (=>1). scale_aware/inp_quant/
-         * midi_in_channel serialize unconditionally. The runtime/state-machine
+         * midi_in_channel/mode serialize unconditionally. The runtime/state-machine
          * transport keys (play_focus/restart, count-in, active_track, clock
          * follow/send, launch_quant) are pinned white-box below. */
         { "scale",                   "9",         "\"scale\":9",            "tonality (scale)" },
         { "scale_aware",             "1",         "\"saw\":1",              "tonality (scale_aware)" },
         { "inp_quant",               "1",         "\"iq\":1",               "input quantize" },
         { "midi_in_channel",         "9",         "\"mic\":9",              "midi in channel" },
+        { "midi_in_mode",            "1",         "\"mim\":1",              "midi in mode" },
         { "metro_on",                "2",         "\"metro_on\":2",         "metronome (metro_on)" },
         { "swing_res",               "1",         "\"_swr\":1",             "swing (swing_res)" },
         /* melodic step edit -> step gate -> chord: chained on t5 c0 step0.

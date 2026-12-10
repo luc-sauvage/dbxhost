@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "ext_midi_in.h"
+#include "ui_midi_ring.h"
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { \
@@ -35,6 +36,15 @@ static void test_valid(void)
     /* CIN and status must agree. */
     uint8_t bad[4] = { 0x29, 0xB0, 1, 2 };
     CHECK(!ext_midi_in_valid(bad));
+}
+
+static void test_original_channel_metadata(void)
+{
+    uint8_t head = ui_midi_ring_head_with_source_channel(0x29, 0x95, 5);
+    CHECK(head == 0x25);
+    CHECK(ui_midi_ring_source_channel(head, 0x95) == 5);
+    CHECK(ui_midi_ring_source_channel(0x09, 0x95) == -1);
+    CHECK(ui_midi_ring_source_channel(0x24, 0xF0) == -1);
 }
 
 static void test_for_move(void)
@@ -167,6 +177,7 @@ static void test_for_module(void)
 int main(void)
 {
     test_valid();
+    test_original_channel_metadata();
     test_for_move();
     test_hold_notes();
     test_for_module();

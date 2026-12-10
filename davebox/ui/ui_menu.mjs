@@ -244,7 +244,17 @@ function buildGlobalMenuItems() {
             format: function(v) { return v === 0 ? 'Off' : (v / 1000) + ' s'; }
         }),
         createDivider(),
-        createEnum('MIDI In', {
+        createToggle('MIDI per Trk', {
+            get: function() { return S.midiInputMode !== 0; },
+            set: function(v) {
+                S.midiInputMode = v ? 1 : 0;
+                host_module_set_param('midi_in_mode', String(S.midiInputMode));
+                S.globalMenuBuiltForTrack = -1;
+                ensureGlobalMenuFresh();
+            },
+            onLabel: 'On', offLabel: 'Off'
+        }),
+        ...(S.midiInputMode === 0 ? [createEnum('MIDI In', {
             get: function() { return S.midiInChannel; },
             set: function(v) {
                 S.midiInChannel = v;
@@ -252,7 +262,7 @@ function buildGlobalMenuItems() {
             },
             options: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16],
             format: function(v) { return v === 0 ? 'All' : String(v); }
-        }),
+        })] : []),
         /* Schwung->Link (Josh, 2026-12-05): send this project's audio to Live
          * as Link Audio channels (Schwung-1..8, Schwung-Master). PER PROJECT,
          * Off by default; it used to be a device-wide Host Settings row. Off

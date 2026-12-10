@@ -4,6 +4,7 @@
 #include <string.h>
 #include <time.h>
 #include "shadow_led_queue.h"
+#include "ui_midi_ring.h"
 #include "shim_power_gate.h"   /* Move's power messages are not LEDs */
 #include "unified_log.h"
 
@@ -147,9 +148,15 @@ static const int hw_cc_leds[] = {
 #define HW_CC_LED_COUNT (sizeof(hw_cc_leds) / sizeof(hw_cc_leds[0]))
 
 /* Input LED queue (external MIDI cable 2) */
-static int shadow_input_pending_note_color[128];   /* -1 = not pending */
-static uint8_t shadow_input_pending_note_status[128];
-static uint8_t shadow_input_pending_note_cin[128];
+#define SHADOW_INPUT_NOTE_KEYS (16 * 128)
+static int shadow_input_pending_note_color[SHADOW_INPUT_NOTE_KEYS];
+static uint8_t shadow_input_pending_note_status[SHADOW_INPUT_NOTE_KEYS];
+static uint8_t shadow_input_pending_note_head[SHADOW_INPUT_NOTE_KEYS];
+static uint8_t shadow_input_note_queued[SHADOW_INPUT_NOTE_KEYS];
+static uint16_t shadow_input_note_queue[SHADOW_INPUT_NOTE_KEYS];
+static int shadow_input_note_read;
+static int shadow_input_note_write;
+static int shadow_input_note_count;
 static int shadow_input_queue_initialized = 0;
 
 /* ============================================================================
@@ -738,20 +745,31 @@ void shadow_flush_pending_leds(void) {
 
 static void shadow_init_input_led_queue(void) {
     if (shadow_input_queue_initialized) return;
-    for (int i = 0; i < 128; i++) {
-        shadow_input_pending_note_color[i] = -1;
-    }
     shadow_input_queue_initialized = 1;
 }
 
-void shadow_queue_input_led(uint8_t cin, uint8_t status, uint8_t note, uint8_t velocity) {
+void shadow_queue_input_led(uint8_t cin, uint8_t status, uint8_t note,
+                            uint8_t velocity, uint8_t source_channel) {
     shadow_init_input_led_queue();
     uint8_t type = status & 0xF0;
-    if (type == 0x90) {
-        shadow_input_pending_note_color[note] = velocity;
-        shadow_input_pending_note_status[note] = status;
-        shadow_input_pending_note_cin[note] = cin;
-    }
+    if (type != 0x90 || velocity == 0 || note >= 128) return;
+    if (source_channel >= 16) source_channel = status & 0x0F;
+    const int key = (int)source_channel * 128 + note;
+    shadow_input_pending_note_color[key] = velocity;
+    shadow_input_pending_note_status[key] = status;
+    shadow_input_pending_note_head[key] =
+        ui_midi_ring_head_with_source_channel(cin, status, source_channel);
+    if (shadow_input_note_queued[key]) return;
+    shadow_input_note_queued[key] = 1;
+    shadow_input_note_queue[shadow_input_note_write] = (uint16_t)key;
+    shadow_input_note_write = (shadow_input_note_write + 1) % SHADOW_INPUT_NOTE_KEYS;
+    shadow_input_note_count++;
+}
+
+void shadow_cancel_pending_input_led(uint8_t source_channel, uint8_t note) {
+    if (source_channel >= 16 || note >= 128) return;
+    const int key = (int)source_channel * 128 + note;
+    shadow_input_pending_note_color[key] = -1;
 }
 
 int led_queue_get_note_led_color(int note) {
@@ -809,25 +827,37 @@ void shadow_flush_pending_input_leds(void) {
     int budget = SHADOW_INPUT_LED_MAX_PER_TICK;
     int sent = 0;
 
-    for (int i = 0; i < 128 && sent < budget; i++) {
-        if (shadow_input_pending_note_color[i] >= 0) {
-            /* Find empty slot in UI MIDI buffer */
-            int found = 0;
-            for (int slot = 0; slot < HW_MIDI_OUT_SIZE; slot += 4) {
-                if (ui_midi[slot] == 0) {
-                    ui_midi[slot] = shadow_input_pending_note_cin[i];
-                    ui_midi[slot + 1] = shadow_input_pending_note_status[i];
-                    ui_midi[slot + 2] = (uint8_t)i;
-                    ui_midi[slot + 3] = (uint8_t)shadow_input_pending_note_color[i];
-                    ctrl->midi_ready++;
-                    found = 1;
-                    break;
-                }
-            }
-            if (!found) break;  /* Buffer full, try again next tick */
-            shadow_input_pending_note_color[i] = -1;
-            sent++;
+    while (shadow_input_note_count > 0 && sent < budget) {
+        const int key = shadow_input_note_queue[shadow_input_note_read];
+        if (!shadow_input_note_queued[key]) {
+            shadow_input_note_read = (shadow_input_note_read + 1) % SHADOW_INPUT_NOTE_KEYS;
+            shadow_input_note_count--;
+            continue;
         }
+        if (shadow_input_pending_note_color[key] < 0) {
+            shadow_input_note_queued[key] = 0;
+            shadow_input_note_read = (shadow_input_note_read + 1) % SHADOW_INPUT_NOTE_KEYS;
+            shadow_input_note_count--;
+            continue;
+        }
+
+        int slot = -1;
+        for (int i = 0; i < HW_MIDI_OUT_SIZE; i += 4) {
+            if (ui_midi[i] == 0) { slot = i; break; }
+        }
+        if (slot < 0) break;  /* Buffer full; preserve arrival order. */
+
+        const int note = key % 128;
+        ui_midi[slot] = shadow_input_pending_note_head[key];
+        ui_midi[slot + 1] = shadow_input_pending_note_status[key];
+        ui_midi[slot + 2] = (uint8_t)note;
+        ui_midi[slot + 3] = (uint8_t)shadow_input_pending_note_color[key];
+        ctrl->midi_ready++;
+        shadow_input_note_queued[key] = 0;
+        shadow_input_pending_note_color[key] = -1;
+        shadow_input_note_read = (shadow_input_note_read + 1) % SHADOW_INPUT_NOTE_KEYS;
+        shadow_input_note_count--;
+        sent++;
     }
 }
 

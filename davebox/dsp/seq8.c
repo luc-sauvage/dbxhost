@@ -1796,6 +1796,8 @@ typedef struct {
     uint8_t inp_quant;
     /* External MIDI channel filter: 0=All, 1-16=specific channel */
     uint8_t midi_in_channel;
+    /* 0=active track, 1=route external channels 1-8 to tracks 1-8 */
+    uint8_t midi_in_mode;
 
     /* 1-level undo/redo: up to UNDO_MAX_CLIPS clip snapshots per operation.
      * Row cut+paste needs 8 src + 8 dst = 16 slots. */
@@ -10239,6 +10241,8 @@ static int get_param(void *instance, const char *key, char *out, int out_len) {
         return snprintf(out, out_len, "%d", inst ? (int)inst->inp_quant : 0);
     if (!strcmp(key, "midi_in_channel"))
         return snprintf(out, out_len, "%d", inst ? (int)inst->midi_in_channel : 0);
+    if (!strcmp(key, "midi_in_mode"))
+        return snprintf(out, out_len, "%d", inst ? (int)inst->midi_in_mode : 0);
     if (!strcmp(key, "metro_on"))
         return snprintf(out, out_len, "%d", inst ? (int)inst->metro_on : 1);
     if (!strcmp(key, "metro_vol"))

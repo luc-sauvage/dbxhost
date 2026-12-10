@@ -3109,7 +3109,7 @@ To send a track to a MIDI channel, see [Choosing an Instrument](#204-choosing-an
 
 ## 28.1 External MIDI In and Out
 
-A controller plugged into the USB-A port plays the active track, on that track's channel. To listen to only one incoming channel, set MIDI In in [Project Settings](#301-project-settings). On a drum track, an incoming note plays the lane set to that note.
+A controller plugged into USB-A plays the active track by default. To listen to only one incoming channel in that mode, set MIDI In in [Project Settings](#301-project-settings). Turn MIDI per Trk on to route incoming MIDI channels 1–8 to tracks 1–8, even when another track is selected; channels 9–16 are ignored. This affects incoming MIDI only, not the tracks' output channels. On a drum track, an incoming note plays the lane set to that note.
 
 | Destination | Live external input |
 |---|---|
@@ -3283,7 +3283,8 @@ To open Project Settings, hold [Shift] and press [Step 2]. Many settings also ha
 | Scale Aware | Scale-aware parameters move by scale degree (On) or semitone (Off) | On, Off | On |
 | Launch | When a launched clip or scene starts. At 1-bar it starts from its beginning; otherwise in step with the song. See [Launching Clips](#221-launching-clips) | Now, 1/16, 1/8, 1/4, 1/2, 1-bar | Now |
 | Beat Marks | Dim markers on [Steps 1], 5, 9 and 13 | On, Off | On |
-| MIDI In | Channel filter for external input | All, 1–16 | All |
+| MIDI per Trk | Route input channels 1–8 to tracks 1–8, independently of selection | Off, On | Off |
+| MIDI In | Channel filter for external input (when MIDI per Trk is Off) | All, 1–16 | All |
 | Schwung->Link | Send this project's audio to Ableton Live as Link Audio channels (Schwung-1 to 8, Schwung-Master). Needs Link turned on in Move's settings. Off costs no audio processing | On, Off | Off |
 | Projects... | The project picker. See [Projects](#51-the-project-picker) | Action | — |
 | Save as Template... | Save this project as a starting point for new ones | Action | — |

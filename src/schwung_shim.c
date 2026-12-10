@@ -4135,7 +4135,8 @@ static volatile uint32_t ui_midi_drop_sticky = 0;
 static volatile uint32_t ui_midi_drop_yield = 0;
 
 static inline void shadow_ui_midi_publish(uint8_t head, uint8_t status,
-                                          uint8_t d1, uint8_t d2) {
+                                          uint8_t d1, uint8_t d2,
+                                          uint8_t source_channel) {
     if (!shadow_ui_midi_shm || !shadow_control) return;
     /* Drop misaligned/garbage slots read out of the unfiltered hardware
      * MIDI_IN buffer, INCLUDING an all-zero SysEx-CIN slot. The old guard here
@@ -4153,9 +4154,10 @@ static inline void shadow_ui_midi_publish(uint8_t head, uint8_t status,
      * slot, which reordered every burst that straddled a drain — a release
      * could reach JS before its press. See src/host/ui_midi_ring.h. */
     static int ui_midi_wr = 0;
+    uint8_t ring_head = ui_midi_ring_head_with_source_channel(head, status, source_channel);
     if (!(yields && shadow_ui_midi_reserve_blocks(shadow_ui_midi_shm, MIDI_BUFFER_SIZE, ui_midi_wr)) &&
         ui_midi_ring_put(shadow_ui_midi_shm, MIDI_BUFFER_SIZE, &ui_midi_wr,
-                         head, status, d1, d2)) {
+                         ring_head, status, d1, d2)) {
         shadow_control->midi_ready++;
         return;
     }
@@ -7945,18 +7947,21 @@ static int any_thru_slot_active(void) {
     return 0;
 }
 
+static uint8_t ext_midi_source_channel[SHADOW_MIDI_IN_SLOTS];
+
 static void shim_remap_cable2_channels(uint8_t *shadow) {
-    if (!ext_midi_remap_feature_enabled) return;  /* Feature flag kill switch */
-    if (!ext_midi_remap_shm || !ext_midi_remap_shm->enabled) return;
+    memset(ext_midi_source_channel, 0xFF, sizeof(ext_midi_source_channel));
     if (!hardware_mmap_addr) return;
-    if (any_thru_slot_active()) return;           /* MPE passthrough wins */
+    const int remap_active = ext_midi_remap_feature_enabled &&
+        ext_midi_remap_shm && ext_midi_remap_shm->enabled &&
+        !any_thru_slot_active();                  /* MPE passthrough wins */
 
     /* MIDI_IN events are 8 bytes (4 USB-MIDI + 4 timestamp); stride at 8.
      * 4-byte stride would hit timestamp bytes, corrupt the contiguous event
      * run, and produce SIGABRT deep in Move's stack. */
     uint8_t *hw_buf = hardware_mmap_addr + MIDI_IN_OFFSET;
     uint8_t *sh_buf = shadow ? (shadow + MIDI_IN_OFFSET) : NULL;
-    const int MIDI_IN_MAX_BYTES = 8 * 31;     /* 31 events × 8 bytes */
+    const int MIDI_IN_MAX_BYTES = SHADOW_MIDI_IN_BYTES;
 
     for (int j = 0; j < MIDI_IN_MAX_BYTES; j += 8) {
         uint8_t header = hw_buf[j];
@@ -7968,6 +7973,8 @@ static void shim_remap_cable2_channels(uint8_t *shadow) {
         uint8_t status = hw_buf[j + 1];
         if ((status & 0xF0) == 0xF0) continue; /* system messages — channelless */
         uint8_t in_ch = status & 0x0F;
+        ext_midi_source_channel[j / SHADOW_MIDI_IN_STRIDE] = in_ch;
+        if (!remap_active) continue;
         uint8_t mapped = ext_midi_remap_shm->remap[in_ch];
 
         if (mapped == EXT_MIDI_REMAP_PASSTHROUGH) continue;
@@ -8566,7 +8573,8 @@ static void replay_surface_ring(shadow_midi_inject_t *ring, int validate)
         const uint8_t type   = status & 0xF0;
 
         if (shadow_ui_midi_shm)
-            shadow_ui_midi_publish(hdr, status, d1, d2);
+            shadow_ui_midi_publish(hdr, status, d1, d2,
+                                   ((hdr >> 4) == 2) ? (status & 0x0F) : 0xFF);
 
         /* An injected Shift must read as held to everything that asks
          * the shim (shadow_get_shift_held), as a hardware one does.
@@ -10212,15 +10220,23 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                  * velocity.  Forward the note-on normally so SEQ8 can route it.
                  * Move won't play it because sh_midi has the patched note-off. */
 
-                /* Queue cable 2 note-on messages (external LED commands like M8)
-                 * for rate-limited forwarding to prevent buffer overflow */
-                if (cable == 0x02 && type == 0x90) {
-                    shadow_queue_input_led(src[j], status, d1, d2);
+                const uint8_t source_channel =
+                    ext_midi_source_channel[j / SHADOW_MIDI_IN_STRIDE] < 16
+                        ? ext_midi_source_channel[j / SHADOW_MIDI_IN_STRIDE]
+                        : (status & 0x0F);
+
+                /* Queue cable-2 note-ons for rate-limited forwarding. Keep
+                 * separate pending entries per source channel and pitch. */
+                if (cable == 0x02 && type == 0x90 && d2 > 0) {
+                    shadow_queue_input_led(src[j], status, d1, d2, source_channel);
                     continue;
                 }
+                if (cable == 0x02 &&
+                    (type == 0x80 || (type == 0x90 && d2 == 0)))
+                    shadow_cancel_pending_input_led(source_channel, d1);
 
                 /* All other messages: forward directly */
-                shadow_ui_midi_publish(src[j], status, d1, d2);
+                shadow_ui_midi_publish(src[j], status, d1, d2, source_channel);
                 continue;  /* Skip normal processing in overtake mode */
             }
 
@@ -10242,7 +10258,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                                          (d1 < 128 && claim_press_blocked[d1]));
 
                 if (forward_to_shadow && shadow_ui_midi_shm) {
-                    shadow_ui_midi_publish(0x0B, status, d1, d2);
+                    shadow_ui_midi_publish(0x0B, status, d1, d2, 0xFF);
                 }
 
                 /* CLAIM-LATCH DRAIN (upstream #435). A claimed press withheld
@@ -10299,12 +10315,12 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
             if (type == 0x90 || type == 0x80) {
                 /* Forward track notes (40-43) to shadow UI for slot switching */
                 if (d1 >= 40 && d1 <= 43 && shadow_ui_midi_shm) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
 
                 /* Forward knob touch notes (0-7) to shadow UI for peek-at-value */
                 if (d1 <= 7 && shadow_ui_midi_shm) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
 
                 /* Forward master/jog capacitive touch (notes 8-9) ONLY while a
@@ -10313,14 +10329,14 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                  * without changing what the shadow UI sees anywhere else. */
                 else if (d1 <= 9 && shadow_ui_midi_shm &&
                          shadow_control && shadow_control->canvas_input) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
 
                 /* Forward pad notes (68-99) to shadow UI when pad_block is active,
                  * and skip DSP routing so pads only reach the text entry handler */
                 if (shadow_control && shadow_control->pad_block &&
                     d1 >= 68 && d1 <= 99 && shadow_ui_midi_shm) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                     continue;  /* Skip DSP routing for blocked pads */
                 }
 
@@ -10340,7 +10356,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                  * which the sequencer cannot produce. */
                 if (d1 >= 68 && d1 <= 99 && shadow_ui_midi_shm &&
                     shadow_control && shadow_control->canvas_input) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
                 /* pad_observe (upstream #426): the knob grid asked to be told about
                  * LIVE presses. The same passive forward as the canvas — no
@@ -10348,7 +10364,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                  * is up too. */
                 if (shadow_control && shadow_control->pad_observe && !shadow_control->canvas_input &&
                     d1 >= 68 && d1 <= 99 && shadow_ui_midi_shm) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
 
                 /* Boot set-select gate: same passive forwarding while the
@@ -10357,7 +10373,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                 if (d1 >= 68 && d1 <= 99 && shadow_ui_midi_shm &&
                     shadow_control && shadow_control->select_phase &&
                     !shadow_control->canvas_input) {
-                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2);
+                    shadow_ui_midi_publish((type == 0x90) ? 0x09 : 0x08, status, d1, d2, 0xFF);
                 }
 
                 /* Check capture rules for focused slot.
@@ -10407,7 +10423,7 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
             /* Forward polyphonic aftertouch on pad notes when pad_block is active */
             if (type == 0xA0 && shadow_control && shadow_control->pad_block &&
                 d1 >= 68 && d1 <= 99 && shadow_ui_midi_shm) {
-                shadow_ui_midi_publish(0x0A, status, d1, d2);
+                shadow_ui_midi_publish(0x0A, status, d1, d2, 0xFF);
                 continue;
             }
         }
@@ -10468,10 +10484,16 @@ static void shim_post_transfer(void *ctx, uint8_t *shadow, const uint8_t *hw, in
                     /* On the channel a hardware event would carry by now. */
                     uint8_t ui[4];
                     ext_midi_in_for_module(pkt, remap, thru, ui);
-                    if ((ui[1] & 0xF0) == 0x90)
-                        shadow_queue_input_led(ui[0], ui[1], ui[2], ui[3]);
-                    else
-                        shadow_ui_midi_publish(ui[0], ui[1], ui[2], ui[3]);
+                    if ((ui[1] & 0xF0) == 0x90 && ui[3] > 0)
+                        shadow_queue_input_led(ui[0], ui[1], ui[2], ui[3],
+                                               pkt[1] & 0x0F);
+                    else {
+                        if ((ui[1] & 0xF0) == 0x80 ||
+                            ((ui[1] & 0xF0) == 0x90 && ui[3] == 0))
+                            shadow_cancel_pending_input_led(pkt[1] & 0x0F, ui[2]);
+                        shadow_ui_midi_publish(ui[0], ui[1], ui[2], ui[3],
+                                               pkt[1] & 0x0F);
+                    }
                 }
 
                 uint8_t to_move[4];

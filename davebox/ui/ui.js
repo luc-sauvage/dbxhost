@@ -408,9 +408,7 @@ globalThis.init = function () {
 
     computePadNoteMap();
 
-    /* Apply cable-2 channel remap for the current active track immediately
-     * (tick() change-detect also covers this, but fires one tick later). */
-    S.lastRemapTrack = -1;
+    /* Apply the cable-2 channel remap immediately; tick() tracks later changes. */
     applyExtMidiRemap();
 
     S.ledInitComplete = false;
@@ -1211,7 +1209,7 @@ function extCaptureWanted(t, pitch) {
      * engine, which captures it itself — like any other route. */
     if (S.trackRoute[t] !== 1 || S.trackFxSlot[t]) return false;
     if (S.heldStep >= 0 && !S.shiftHeld && !S.sessionView) return false;
-    if (S.liveActiveNotes.has(pitch)) return false;
+    if (t === S.activeTrack && S.liveActiveNotes.has(pitch)) return false;
     return !(S.recordArmed && t === S.recordArmedTrack);
 }
 globalThis.onMidiMessageExternal = function (data) { try { _onMidiExternalImpl(data); } catch (e) { captureError('onMidiExternal', e); } };
@@ -1221,9 +1219,13 @@ function _onMidiExternalImpl(data) {
     const d2      = (data[2] ?? 0) | 0;
     const msgType = status & 0xF0;
     const msgCh   = (status & 0x0F) + 1;  /* 1-indexed */
+    const inputCh = data.length > 3 ? (data[3] & 0x0F) : (status & 0x0F);
 
-    /* Route to S.activeTrack in all views — S.activeTrack always reflects last Track View focus */
-    const t = S.activeTrack;
+    const perTrack = S.midiInputMode !== 0;
+    if (perTrack && inputCh >= NUM_TRACKS) return;
+    const t = perTrack ? inputCh : S.activeTrack;
+    const heldKey = inputCh * 128 + d1;
+    const recordKey = 0x10000 + heldKey;
 
     /* ROUTE_MOVE: Move receives external cable-2 MIDI natively in overtake mode.
      * Never inject — injecting causes an echo cascade (Move echoes cable-2 back
@@ -1236,13 +1238,12 @@ function _onMidiExternalImpl(data) {
      * are what Move echoes, so they must never be injected. */
     const nativeMove = routeIsMove && !S.trackFxSlot[t];
 
-    /* Channel filter. When the cable-2 remap is active for a ROUTE_MOVE track the
-     * shim rewrites the channel byte before we see it — messages arrive on
-     * trackChannel[t], not their original channel. Filter against the remapped
-     * channel so we don't accidentally drop them. */
+    /* Per-track mode routes from the original channel and ignores the legacy
+     * global filter. In legacy mode, Move's shim remap means its channel filter
+     * must compare against the rewritten output channel. */
     if (S.extMidiRemapActive && routeIsMove) {
         if (msgCh !== S.trackChannel[t]) return;
-    } else {
+    } else if (!perTrack) {
         if (S.midiInChannel !== 0 && msgCh !== S.midiInChannel) return;
     }
 
@@ -1260,7 +1261,8 @@ function _onMidiExternalImpl(data) {
             const vel = effectiveVelocity(d2);
             S.lastPadVelocity = vel;
             if (!nativeMove) liveSendNote(t, 0x90, d1, vel, false, true);
-            const isSeqEcho = routeIsMove && S.seqActiveNotes.has(d1);
+            /* S.seqActiveNotes only mirrors the selected track. */
+            const isSeqEcho = routeIsMove && t === S.activeTrack && S.seqActiveNotes.has(d1);
             /* A Move track sounds the note itself; Capture still takes it. */
             const capOnly = extCaptureWanted(t, d1);
             if (capOnly) queueCaptureNote(t, false, d1, vel);
@@ -1283,15 +1285,16 @@ function _onMidiExternalImpl(data) {
                     S.pendingDrumLaneResyncLane  = recLane;
                 }
             }
-            extHeldNotes.set(d1, { track: t, recording: recCap, echo: isSeqEcho, cap: capOnly, live: !nativeMove });
+            extHeldNotes.set(heldKey, { track: t, pitch: d1, inputChannel: inputCh,
+                recordKey, recording: recCap, echo: isSeqEcho, cap: capOnly, live: !nativeMove });
         } else if (msgType === 0x80 || (msgType === 0x90 && d2 === 0)) {
-            const info = extHeldNotes.get(d1);
+            const info = extHeldNotes.get(heldKey);
             const noteTrack = info ? info.track : t;
             if (info ? info.live : !nativeMove) liveSendNote(noteTrack, 0x80, d1, 0, false, true);
             else if (info && info.cap) queueCaptureNote(noteTrack, true, d1, 0);
             if (info && info.recording && S.recordArmed)
                 _drumRecNoteOffs.push({ track: noteTrack, laneNote: d1, ext: true });
-            extHeldNotes.delete(d1);
+            extHeldNotes.delete(heldKey);
         } else if (msgType === 0xB0 || msgType === 0xD0 || msgType === 0xA0 || msgType === 0xE0) {
             if (!routeIsMove) liveSendNote(t, msgType, d1, d2);
         }
@@ -1305,14 +1308,15 @@ function _onMidiExternalImpl(data) {
         if (!nativeMove) liveSendNote(t, 0x90, d1, vel, false, true);
         /* A Custom chord pad held: the key edits that chord, as a tapped pad
          * does — it sounds, and stays out of Record and Capture. */
-        if (customChordKeyEdit(t, d1)) {
-            extHeldNotes.set(d1, { track: t, recording: false, echo: false, cap: false, live: !nativeMove });
+        if (t === S.activeTrack && customChordKeyEdit(t, d1)) {
+            extHeldNotes.set(heldKey, { track: t, pitch: d1, inputChannel: inputCh,
+                recordKey, recording: false, echo: false, cap: false, live: !nativeMove });
             return;
         }
         /* ROUTE_MOVE: sequencer inject echoes come back here on cable-2. Skip recording
          * for pitches the sequencer is already S.playing — those are echoes, not keyboard input.
          * Preserve any existing recording-active entry so the keyboard gate isn't overwritten. */
-        const isSeqEcho = routeIsMove && S.seqActiveNotes.has(d1);
+        const isSeqEcho = routeIsMove && t === S.activeTrack && S.seqActiveNotes.has(d1);
         /* A Move track sounds the note itself; Capture still takes it. */
         const capOnly = extCaptureWanted(t, d1);
         if (capOnly) queueCaptureNote(t, false, d1, vel);
@@ -1321,12 +1325,13 @@ function _onMidiExternalImpl(data) {
          * here; kept notes flush at the count-in->recording transition (~the one). */
         const isRec = !isSeqEcho && S.recordArmed && t === S.recordArmedTrack;
         const recCap = isRec && extCountInCapture();
-        if (recCap) recordNoteOn(d1, vel, t, true);
-        const prevInfo = extHeldNotes.get(d1);
+        if (recCap) recordNoteOn(d1, vel, t, true, recordKey);
+        const prevInfo = extHeldNotes.get(heldKey);
         if (!prevInfo || !prevInfo.recording || !isSeqEcho) {
-            extHeldNotes.set(d1, { track: t, recording: recCap, echo: isSeqEcho, cap: capOnly, live: !nativeMove });
+            extHeldNotes.set(heldKey, { track: t, pitch: d1, inputChannel: inputCh,
+                recordKey, recording: recCap, echo: isSeqEcho, cap: capOnly, live: !nativeMove });
         }
-        if (S.heldStep >= 0 && !S.shiftHeld && !S.sessionView) {
+        if (t === S.activeTrack && S.heldStep >= 0 && !S.shiftHeld && !S.sessionView) {
             const ac = effectiveClip(t);
             /* Additive, like a pad: a hold never creates a note, so there is no
              * auto-assigned note to replace any more (spec §2). The note-in is
@@ -1349,12 +1354,12 @@ function _onMidiExternalImpl(data) {
             forceRedraw();
         }
     } else if (msgType === 0x80 || (msgType === 0x90 && d2 === 0)) {
-        const info = extHeldNotes.get(d1);
+        const info = extHeldNotes.get(heldKey);
         const noteTrack = info ? info.track : t;
         if (info ? info.live : !nativeMove) liveSendNote(noteTrack, 0x80, d1, 0, false, true);
         else if (info && info.cap) queueCaptureNote(noteTrack, true, d1, 0);
-        if (info && info.recording) recordNoteOff(d1, true);
-        extHeldNotes.delete(d1);
+        if (info && info.recording) recordNoteOff(d1, true, info.recordKey);
+        extHeldNotes.delete(heldKey);
     } else if (msgType === 0xB0 || msgType === 0xD0 || msgType === 0xA0 || msgType === 0xE0) {
         if (!routeIsMove) liveSendNote(t, msgType, d1, d2);
     }

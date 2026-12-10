@@ -148,7 +148,7 @@ export function fitHeldLabel(label, maxW, widthOf, notes) {
 export function heldInputNotes(t) {
     const out = [];
     if (t === S.activeTrack) for (const p of S.liveActiveNotes) out.push(p);
-    for (const [p, info] of extHeldNotes) if (info.track === t && !info.echo) out.push(p);
+    for (const info of extHeldNotes.values()) if (info.track === t && !info.echo) out.push(info.pitch);
     return out;
 }
 

@@ -306,7 +306,7 @@ function _customPadPress(padIdx, d2) {
         const heldNotes = [];
         for (let i = 8; i < 32; i++) if (padPitch[i] >= 0) heldNotes.push(padPitch[i]);
         /* ...and keys held on an external keyboard, the same way. */
-        for (const [p, info] of extHeldNotes) if (info.track === t) heldNotes.push(p);
+        for (const info of extHeldNotes.values()) if (info.track === t) heldNotes.push(info.pitch);
         if (heldNotes.length) {
             /* Booked first, while still empty: held and silent, which is
              * how the engine pressed it. */

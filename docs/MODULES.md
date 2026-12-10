@@ -587,7 +587,8 @@ globalThis.tick = function() {
 
 /* Handle MIDI from external USB devices */
 globalThis.onMidiMessageExternal = function(data) {
-    // data = [status, data1, data2]
+    // data = [status, data1, data2]; cable-2 channel-voice events also
+    // include data[3] = original input channel (0-15), before host remapping.
 }
 
 /* Handle MIDI from Move hardware */

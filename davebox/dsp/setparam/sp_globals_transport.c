@@ -622,6 +622,11 @@ static int sp_globals_transport(sp_ctx_t *cx) {
         inst->state_dirty = 1;
         return 1;
     }
+    if (!strcmp(key, "midi_in_mode")) {
+        inst->midi_in_mode = (uint8_t)(my_atoi(val) != 0);
+        inst->state_dirty = 1;
+        return 1;
+    }
     if (!strcmp(key, "launch_quant")) {
         uint8_t old_q = inst->launch_quant;
         uint8_t new_q = (uint8_t)clamp_i(my_atoi(val), 0, 5);

@@ -37,6 +37,8 @@ import { S, standDownBankDisplay, stepRevealAvailable, loopViewActive, endLoopLa
 import { nowMs } from './ui_clock.mjs';
 import { stripParseWire } from './ui_strip.mjs';
 const SESS_GR_TICKS = 8;              /* COMPRESS: one bulk gain-reduction read per this many ticks */
+
+let lastExtMidiRemapSignature = null;
 import { tickPrefetch, dget, applyNewProjectSeed, midiFxResyncTick } from './ui_dsp_bridge.mjs';
 import { ledClockState, ledClockStep, ledClockSend } from './ui_led_clock.mjs';
 /* The LED controller's clock (ui_led_clock.mjs): its memory between ticks. */
@@ -282,12 +284,29 @@ function convertTrackToConduct(t) {
     forceRedraw();
 }
 
-/* Rewrite the cable-2 channel remap table for the active track.
- * When the active track is ROUTE_MOVE, incoming external MIDI is remapped to the
- * track's channel so Move's firmware routes it to the correct track instrument.
- * Called from tick() on any change to activeTrack/route/channel/midiInChannel,
- * and directly from init() on first load / resume after full exit. */
+/* Rewrite the cable-2 channel remap table. Legacy mode follows the active track;
+ * per-track mode maps channels 1-8 to their corresponding Move-routed tracks.
+ * Applied from tick() when its signature changes and directly from init(). */
 export function applyExtMidiRemap() {
+    if (S.midiInputMode !== 0) {
+        host_ext_midi_remap_clear();
+        for (let t = 0; t < NUM_TRACKS; t++) {
+            if (S.trackRoute[t] !== 1) {
+                host_ext_midi_remap_set(t, 254);  /* EXT_MIDI_REMAP_BLOCK */
+                continue;
+            }
+            const outCh = (S.trackChannel[t] - 1) & 0x0F;
+            const hold = S.trackFxSlot[t] ? 0x80 : 0;
+            host_ext_midi_remap_set(t, outCh | hold);
+        }
+        for (let ch = NUM_TRACKS; ch < 16; ch++)
+            host_ext_midi_remap_set(ch, 254);  /* No corresponding dAVEBOx track */
+        host_ext_midi_remap_enable(1);
+        S.extMidiRemapActive = true;
+        lastExtMidiRemapSignature = extMidiRemapSignature();
+        return;
+    }
+
     const t = S.activeTrack;
     const isMove = S.trackRoute[t] === 1;
     if (!isMove) {
@@ -297,6 +316,7 @@ export function applyExtMidiRemap() {
         }
         host_ext_midi_remap_enable(1);
         S.extMidiRemapActive = false;
+        lastExtMidiRemapSignature = extMidiRemapSignature();
         return;
     }
     const outCh = S.trackChannel[t] - 1;  /* 0-indexed */
@@ -316,6 +336,19 @@ export function applyExtMidiRemap() {
     }
     host_ext_midi_remap_enable(1);
     S.extMidiRemapActive = true;
+    lastExtMidiRemapSignature = extMidiRemapSignature();
+}
+
+function extMidiRemapSignature() {
+    if (S.midiInputMode !== 0) {
+        const values = ['per-track'];
+        for (let t = 0; t < NUM_TRACKS; t++)
+            values.push(S.trackRoute[t], S.trackChannel[t], S.trackFxSlot[t] | 0);
+        return values.join(':');
+    }
+    const t = S.activeTrack;
+    return ['active', t, S.trackRoute[t], S.trackChannel[t], S.midiInChannel,
+        S.trackFxSlot[t] | 0].join(':');
 }
 
 function sceneAllPlaying(sceneIdx) {
@@ -745,27 +778,18 @@ export function _tickImpl() {
     if (S.trackPadMode[S.activeTrack] === PAD_MODE_AUDIO && S.ledInitComplete && !S.stateLoading && (S.tickCount % 8) === 0)
         auInTick(S.activeTrack);
 
-    /* Reapply cable-2 channel remap if anything affecting it changed. */
-    {
-        const _rt = S.activeTrack;
-        const _rr = S.trackRoute[_rt];
-        const _rc = S.trackChannel[_rt];
-        const _rm = S.midiInChannel;
-        const _rf = S.trackFxSlot[_rt] | 0;
-        if (_rt !== S.lastRemapTrack || _rr !== S.lastRemapRoute ||
-                _rc !== S.lastRemapChannel || _rm !== S.lastRemapMidiIn || _rf !== S.lastRemapFxSlot) {
-            /* TARP latch is per-track musical intent — preserved across track/
-             * route/channel/MIDI-in changes. Only Stop transport and Delete+Play
-             * clear it deliberately. */
-            /* BEFORE repointing the remap: release any ext notes still held on
-             * a Move-routed track. Once the table is rewritten their physical
-             * note-off can no longer reach Move on the old channel — stranded
-             * firmware voice (finding 1; see flushHeldMoveExtNotes). */
-            flushHeldMoveExtNotes();
-            applyExtMidiRemap();
-            S.lastRemapTrack = _rt; S.lastRemapRoute = _rr;
-            S.lastRemapChannel = _rc; S.lastRemapMidiIn = _rm; S.lastRemapFxSlot = _rf;
-        }
+    /* Reapply cable-2 channel remap if anything affecting it changed. In
+     * channel-per-track mode every track contributes to the table. */
+    if (extMidiRemapSignature() !== lastExtMidiRemapSignature) {
+        /* TARP latch is per-track musical intent — preserved across track/
+         * route/channel/MIDI-in changes. Only Stop transport and Delete+Play
+         * clear it deliberately. */
+        /* BEFORE repointing the remap: release any ext notes still held on
+         * a Move-routed track. Once the table is rewritten their physical
+         * note-off can no longer reach Move on the old channel — stranded
+         * firmware voice (finding 1; see flushHeldMoveExtNotes). */
+        flushHeldMoveExtNotes();
+        applyExtMidiRemap();
     }
 
     /* Reset TARP latch when the USER enters session view — not when a project

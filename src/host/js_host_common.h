@@ -6,6 +6,7 @@
 #ifndef JS_HOST_COMMON_H
 #define JS_HOST_COMMON_H
 
+#include <stddef.h>
 #include "quickjs.h"
 
 /* QuickJS scaffolding */
@@ -15,6 +16,8 @@ int eval_buf(JSContext *ctx, const void *buf, int buf_len,
 int eval_file(JSContext *ctx, const char *filename, int module);
 int getGlobalFunction(JSContext *ctx, const char *func_name, JSValue *retFunc);
 int callGlobalFunction(JSContext *ctx, JSValue *pfunc, unsigned char *data);
+int callGlobalFunctionWithDataLength(JSContext *ctx, JSValue *pfunc,
+                                     unsigned char *data, size_t data_len);
 
 /* Path / process helpers shared by the file and store bindings.
  * validate_path: path must live under /data/UserData, no "..", symlinks

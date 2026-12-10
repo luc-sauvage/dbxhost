@@ -2320,6 +2320,8 @@ function _syncClipsFromDspInner() {
     if (iqp !== null) S.inpQuant = iqp === '1';
     const micp = dspGetInt('midi_in_channel');
     if (micp !== null) S.midiInChannel = micp;
+    const mimp = dspGetInt('midi_in_mode');
+    if (mimp !== null) S.midiInputMode = mimp;
     const monRaw = dspGetInt('metro_on');
     if (monRaw !== null) {
         S.metronomeOn = monRaw;

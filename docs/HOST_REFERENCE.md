@@ -770,6 +770,13 @@ JS API: `host_ext_midi_remap_set(in_ch, out_ch)` (0–15; out_ch >= 16 or < 0 = 
 
 Shim reads the table every SPI frame (post-transfer), rewrites channel byte in-place in both hw mailbox and shadow buffer. System messages (`0xF*`) skipped. **Bypassed globally** if any chain slot is forward=THRU (MPE preservation). **Force-reset** to all-passthrough + disabled on overtake exit. Gated by `ext_midi_remap_enabled` in `features.json` (default `true`).
 
+For cable-2 channel-voice callbacks, the UI MIDI ring preserves the original
+input channel separately from the possibly remapped status byte. The module
+receives it as `data[3]` (0–15); this lets a module route by source channel even
+when two inputs remap to the same Move channel. Note-ons forwarded through the
+rate-limited input queue retain that source channel and are keyed by both
+channel and pitch.
+
 SHM: `/schwung-ext-midi-remap`, 64 bytes, `schwung_ext_midi_remap_t` in `src/host/shadow_constants.h`. v1.
 
 ### Master FX Chain

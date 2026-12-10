@@ -12,6 +12,8 @@ the section into a versioned heading at release time.
 - **Global macros**: Session View's bank map has a MACROS pad. Its eight knobs can drive
   parameters on any track, on the Master FX and on the Send FX (and a Send's Return), live and
   unrecorded; the screen names the track or bus of the parameter you touch.
+- **MIDI per Track**: route input channels 1–8 to tracks 1–8 independently of the selected track.
+  Off by default; the existing active-track routing and MIDI In filter remain available.
 
 ### Changed
 - **Track solo is exclusive**: soloing a track un-solos the others. **Mixer solo adds**: solo as

@@ -324,6 +324,7 @@ static int sp_globals_state(sp_ctx_t *cx) {
         inst->scale_aware     = 0;
         inst->inp_quant       = 0;
         inst->midi_in_channel = 0;
+        inst->midi_in_mode    = 0;
         inst->metro_on        = 1;
         inst->metro_vol       = 80;
         groove_reset(&inst->groove);

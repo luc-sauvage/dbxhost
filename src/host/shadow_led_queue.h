@@ -55,7 +55,9 @@ void shadow_clear_move_leds_if_overtake(void);
 void shadow_flush_pending_leds(void);
 
 /* Queue an incoming LED command (cable 2 note-on) for rate-limited forwarding. */
-void shadow_queue_input_led(uint8_t cin, uint8_t status, uint8_t note, uint8_t velocity);
+void shadow_queue_input_led(uint8_t cin, uint8_t status, uint8_t note,
+                            uint8_t velocity, uint8_t source_channel);
+void shadow_cancel_pending_input_led(uint8_t source_channel, uint8_t note);
 
 /* Flush pending input LED commands to UI MIDI buffer, rate-limited. */
 void shadow_flush_pending_input_leds(void);

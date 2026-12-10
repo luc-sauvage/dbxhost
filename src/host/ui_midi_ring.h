@@ -1,9 +1,10 @@
 /*
  * ui_midi_ring.h -- the shim -> shadow_ui MIDI channel, IN ARRIVAL ORDER.
  *
- * The segment is an array of 4-byte USB-MIDI slots; byte 0 (the CIN/cable
- * head) is the gate: 0 = empty. That layout is unchanged -- two binaries map
- * it and a resize is a layout change -- only the ORDER discipline is new.
+ * The segment is an array of 4-byte USB-MIDI slots; byte 0 is the gate:
+ * 0 = empty. For cable-2 channel-voice packets its low nibble carries the
+ * original input channel (the status byte may already be remapped); all other
+ * packets retain the USB-MIDI CIN there. The slot layout is unchanged.
  *
  * WHAT WAS WRONG. The producer put each packet in the LOWEST free slot and
  * the consumer drained slots in INDEX order. The consumer frees low slots
@@ -36,6 +37,24 @@
 #define UI_MIDI_RING_H
 
 #include <stdint.h>
+
+static inline uint8_t ui_midi_ring_head_with_source_channel(uint8_t head,
+                                                             uint8_t status,
+                                                             uint8_t source_channel)
+{
+    uint8_t type = status & 0xF0;
+    if ((head >> 4) == 2 && type >= 0x80 && type <= 0xE0 &&
+        source_channel < 16)
+        return (uint8_t)((head & 0xF0) | source_channel);
+    return head;
+}
+
+static inline int ui_midi_ring_source_channel(uint8_t head, uint8_t status)
+{
+    uint8_t type = status & 0xF0;
+    if ((head >> 4) != 2 || type < 0x80 || type > 0xE0) return -1;
+    return head & 0x0F;
+}
 
 /* Producer. Returns 1 if placed, 0 if the ring is full at the cursor. */
 static inline int ui_midi_ring_put(uint8_t *ring, int bytes, int *wr,
